@@ -38,15 +38,16 @@ async function request(path, { method = "GET", params = {}, body, timeout } = {}
     headers["Content-Type"] = "application/json";
   }
 
-  // Smart timeout: Give AI & batch operations up to 55s; standard queries 22s
+  // Smart timeout: Give AI, auth (cold-start safe), & batch operations up to 60s; standard queries 25s
   const defaultTimeout =
+    path.includes("/auth/") ||
     path.includes("/analysis") ||
     path.includes("/draft-reply") ||
     path.includes("/ask") ||
     path.includes("/batch-create") ||
     path.includes("/extract-file")
-      ? 55000
-      : 22000;
+      ? 60000
+      : 25000;
 
   if (typeof navigator !== "undefined" && !navigator.onLine) {
     throw new Error("You are not connected to Internet. Please check your network connection and click Retry.");
@@ -254,7 +255,6 @@ export const dispatchComplaintResponse = (id) =>
 // RAG Regulations & Trends
 export const askRule = (question) =>
   request("/regulations/ask", { method: "POST", body: { question } });
-export const getRegulationsUsage = () => request("/regulations/usage");
 
 export const getSpikes = (params) => request("/trends/spikes", { params });
 
@@ -293,9 +293,5 @@ export async function verifyEmail(token) {
     body: { token },
   });
 }
-// Billing & Subscriptions (Stripe)
-export const getBillingConfig = () => request("/billing/config");
-export const getBillingStatus = () => request("/billing/status");
-export const createCheckoutSession = () => request("/billing/checkout", { method: "POST" });
-export const createPortalSession = () => request("/billing/portal", { method: "POST" });
-export const syncBillingStatus = () => request("/billing/sync", { method: "POST" });
+
+export const checkHealth = () => request("/health", { timeout: 60000 });

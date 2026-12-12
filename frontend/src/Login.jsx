@@ -55,6 +55,7 @@ function Login({ onLoggedIn, initialMode = "login", _onClose = null }) {
   const [turnstileToken, setTurnstileToken] = useState("");
   const turnstileRef = useRef(null);
   const widgetIdRef = useRef(null);
+  const googleSuccessRef = useRef(null);
 
   // Progressive feedback for loading states
   useEffect(() => {
@@ -211,6 +212,8 @@ function Login({ onLoggedIn, initialMode = "login", _onClose = null }) {
     }
   }
 
+  googleSuccessRef.current = handleGoogleSuccess;
+
   useEffect(() => {
     let retryTimer = null;
     let attempts = 0;
@@ -242,7 +245,7 @@ function Login({ onLoggedIn, initialMode = "login", _onClose = null }) {
       try {
         window.google.accounts.id.initialize({
           client_id: googleClientId,
-          callback: handleGoogleSuccess,
+          callback: (resp) => googleSuccessRef.current && googleSuccessRef.current(resp),
           auto_select: false,
           cancel_on_tap_outside: true,
         });
@@ -529,9 +532,7 @@ function Login({ onLoggedIn, initialMode = "login", _onClose = null }) {
                   placeholder="name@bank.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  autoComplete="off"
-                  readOnly
-                  onFocus={(e) => e.target.removeAttribute("readonly")}
+                  autoComplete="email"
                   name="clean_email_field"
                   id="clean_email_field"
                   autoCorrect="off"
@@ -581,12 +582,10 @@ function Login({ onLoggedIn, initialMode = "login", _onClose = null }) {
                     className="auth-input"
                     type={showPassword ? "text" : "password"}
                     required
-                    placeholder="••••••••"
+                    placeholder="Enter your password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    autoComplete="new-password"
-                    readOnly
-                    onFocus={(e) => e.target.removeAttribute("readonly")}
+                    autoComplete={mode === "login" ? "current-password" : "new-password"}
                     name="clean_password_field"
                   />
                   <button
@@ -646,12 +645,10 @@ function Login({ onLoggedIn, initialMode = "login", _onClose = null }) {
                     className={`auth-input ${confirmPassword.length > 0 && password !== confirmPassword ? "auth-input-error" : ""}`}
                     type={showConfirmPassword ? "text" : "password"}
                     required
-                    placeholder="••••••••"
+                    placeholder="Confirm your password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     autoComplete="new-password"
-                    readOnly
-                    onFocus={(e) => e.target.removeAttribute("readonly")}
                     name="clean_confirm_password_field"
                   />
                   <button

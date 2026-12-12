@@ -20,7 +20,7 @@ import {
 } from "./Icons";
 import "./ComplaintDetail.css";
 
-function ComplaintDetail({ id, currentUser, onClose, onEmailUpdated, onOpenUpgradeModal }) {
+function ComplaintDetail({ id, currentUser, onClose, onEmailUpdated }) {
   const [complaint, setComplaint] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -49,7 +49,6 @@ function ComplaintDetail({ id, currentUser, onClose, onEmailUpdated, onOpenUpgra
   const [copied, setCopied] = useState(false);
 
   const isAgent = (currentUser?.role || "agent") === "agent";
-  const isPro = currentUser?.plan === "pro" && (currentUser?.subscription_status === "active" || currentUser?.subscription_status === "trialing");
 
   useEffect(() => {
     let cancelled = false;
@@ -104,22 +103,13 @@ function ComplaintDetail({ id, currentUser, onClose, onEmailUpdated, onOpenUpgra
   }
 
   async function runAnalysis(refresh = false) {
-    if (!isPro) {
-      if (onOpenUpgradeModal) onOpenUpgradeModal();
-      return;
-    }
     setAnalyzing(true);
     setAnalyzeError(null);
     try {
       const data = await analyzeComplaint(id, refresh);
       setAnalysis(data);
     } catch (err) {
-      if (err.message && (err.message.includes("402") || err.message.toLowerCase().includes("pro plan"))) {
-        setAnalyzeError("🔒 Pro Feature: Upgrade to Pro Plan to generate instant AI root-cause classification and executive summaries.");
-        if (onOpenUpgradeModal) onOpenUpgradeModal();
-      } else {
-        setAnalyzeError(err.message);
-      }
+      setAnalyzeError(err.message);
     } finally {
       setAnalyzing(false);
     }
@@ -140,10 +130,6 @@ function ComplaintDetail({ id, currentUser, onClose, onEmailUpdated, onOpenUpgra
   }
 
   async function generateDraft() {
-    if (!isPro) {
-      if (onOpenUpgradeModal) onOpenUpgradeModal();
-      return;
-    }
     setDrafting(true);
     setApprovalFeedback(null);
     try {
@@ -151,12 +137,7 @@ function ComplaintDetail({ id, currentUser, onClose, onEmailUpdated, onOpenUpgra
       setReplyDraft(res.draft);
       setResponseRecord(null);
     } catch (err) {
-      if (err.message && (err.message.includes("402") || err.message.toLowerCase().includes("pro plan"))) {
-        alert("🔒 Pro Feature: Upgrade to Pro Plan to auto-draft resolution letters.");
-        if (onOpenUpgradeModal) onOpenUpgradeModal();
-      } else {
-        alert("Error generating reply draft: " + err.message);
-      }
+      alert("Error generating reply draft: " + err.message);
     } finally {
       setDrafting(false);
     }
@@ -360,25 +341,14 @@ function ComplaintDetail({ id, currentUser, onClose, onEmailUpdated, onOpenUpgra
                 <div className="section-head-row">
                   <h3>AI Categorization & Summary</h3>
                   {analysis && (
-                    isPro ? (
-                      <button
-                        className="refresh-ai-btn"
-                        disabled={analyzing}
-                        onClick={() => runAnalysis(true)}
-                        title="Re-run AI analysis with fresh insights"
-                      >
-                        {analyzing ? "Re-analyzing..." : "↻ Refresh AI"}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="refresh-ai-btn"
-                        onClick={onOpenUpgradeModal}
-                        title="Pro Feature: Upgrade to refresh AI insights"
-                      >
-                        🔒 Refresh AI (Pro)
-                      </button>
-                    )
+                    <button
+                      className="refresh-ai-btn"
+                      disabled={analyzing}
+                      onClick={() => runAnalysis(true)}
+                      title="Re-run AI analysis with fresh insights"
+                    >
+                      {analyzing ? "Re-analyzing..." : "↻ Refresh AI"}
+                    </button>
                   )}
                 </div>
 
@@ -394,7 +364,7 @@ function ComplaintDetail({ id, currentUser, onClose, onEmailUpdated, onOpenUpgra
                     </div>
                     <p className="summary-text">{analysis.summary}</p>
                   </div>
-                ) : isPro ? (
+                ) : (
                   <button
                     className="ai-trigger-btn"
                     disabled={analyzing}
@@ -402,19 +372,6 @@ function ComplaintDetail({ id, currentUser, onClose, onEmailUpdated, onOpenUpgra
                   >
                     {analyzing ? "Analyzing with AI..." : (<><IconSparkles size={15} /> Analyze with AI</>)}
                   </button>
-                ) : (
-                  <div className="pro-lock-banner">
-                    <div className="pro-lock-content">
-                      <span className="pro-lock-icon">🔒</span>
-                      <div>
-                        <strong>AI Categorization & Executive Brief is a Pro Feature</strong>
-                        <p>Unlock instant root-cause taxonomy and cached summaries.</p>
-                      </div>
-                    </div>
-                    <button type="button" className="btn-upgrade-pro" style={{ margin: 0 }} onClick={onOpenUpgradeModal}>
-                      <IconSparkles size={14} /> Upgrade to Pro
-                    </button>
-                  </div>
                 )}
                 {analyzeError && (
                   <div className="server-error-banner" style={{ margin: "0.8rem 0" }}>
@@ -531,20 +488,9 @@ function ComplaintDetail({ id, currentUser, onClose, onEmailUpdated, onOpenUpgra
               <section className="section-block">
                 <div className="section-head-row">
                   <h3>Official Bank Resolution Letter</h3>
-                  {isPro ? (
-                    <button className="draft-ai-btn" disabled={drafting} onClick={generateDraft}>
-                      {drafting ? "Drafting with AI..." : replyDraft ? "Regenerate Draft" : "Draft Reply with AI"}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="draft-ai-btn"
-                      onClick={onOpenUpgradeModal}
-                      title="Pro Feature: Upgrade to auto-draft resolution letters"
-                    >
-                      🔒 {replyDraft ? "Regenerate Draft (Pro)" : "Draft Reply with AI (Pro)"}
-                    </button>
-                  )}
+                  <button className="draft-ai-btn" disabled={drafting} onClick={generateDraft}>
+                    {drafting ? "Drafting with AI..." : replyDraft ? "Regenerate Draft" : "Draft Reply with AI"}
+                  </button>
                 </div>
 
                 {approvalFeedback && (

@@ -3,13 +3,13 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.db import pool
-from app.deps import require_role, require_pro
+from app.deps import require_role
 
 logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/trends",
     tags=["trends"],
-    dependencies=[Depends(require_role("supervisor", "admin")), Depends(require_pro)],
+    dependencies=[Depends(require_role("supervisor", "admin"))],
 )
 
 GROUP_COLUMNS = {"product": "product", "issue": "issue", "company": "company"}

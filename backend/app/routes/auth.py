@@ -38,6 +38,17 @@ from app.security import (
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
+# Reuse HTTP session with a bounded 10s timeout so Google cert verification never hangs
+_google_auth_request = google_requests.Request()
+if getattr(_google_auth_request, "session", None) is not None:
+    _orig_google_session_request = _google_auth_request.session.request
+
+    def _bounded_google_request(*args, **kwargs):
+        kwargs["timeout"] = min(float(kwargs.get("timeout") or 10.0), 10.0)
+        return _orig_google_session_request(*args, **kwargs)
+
+    _google_auth_request.session.request = _bounded_google_request
+
 class GoogleLoginIn(BaseModel):
     credential:str
 
@@ -267,12 +278,9 @@ def login(body: LoginIn, request: Request):
         with pool.connection() as conn:
             user = conn.execute(
                 """
-                SELECT u.id, u.email, u.full_name, u.role, u.is_active, u.email_verified, u.password_hash, u.token_version,
-                       COALESCE(s.plan, 'free') AS plan,
-                       COALESCE(s.status, 'none') AS subscription_status
-                FROM users u
-                LEFT JOIN subscriptions s ON u.id = s.user_id
-                WHERE u.email = %s
+                SELECT id, email, full_name, role, is_active, email_verified, password_hash, token_version
+                FROM users
+                WHERE email = %s
                 """,
                 [email],
             ).fetchone()
@@ -319,8 +327,6 @@ def login(body: LoginIn, request: Request):
             "email": user["email"],
             "full_name": user["full_name"],
             "role": user["role"],
-            "plan": user.get("plan", "free"),
-            "subscription_status": user.get("subscription_status", "none"),
         },
     }
 
@@ -337,7 +343,7 @@ def login_with_google(body: GoogleLoginIn):
     try:
         idinfo = id_token.verify_oauth2_token(
             body.credential,
-            google_requests.Request(),
+            _google_auth_request,
             client_id,
             clock_skew_in_seconds=10,
         )
@@ -384,14 +390,36 @@ def login_with_google(body: GoogleLoginIn):
                     INSERT INTO users (email, password_hash, full_name, role, is_active, email_verified)
                     VALUES (%s, 'oauth_google', %s, 'agent', true, true)
                     ON CONFLICT (email) DO NOTHING
-                    RETURNING id, email, full_name, role, is_active
+                    RETURNING id, email, full_name, role, is_active, token_version
                     """,
                     [email, full_name],
                 ).fetchone()
+                if user is None:
+                    user = conn.execute(
+                        "SELECT id, email, full_name, role, is_active, token_version FROM users WHERE email = %s",
+                        [email],
+                    ).fetchone()
+                    if user and not user["is_active"]:
+                        raise HTTPException(
+                            status_code=403,
+                            detail="Your account has been deactivated by an Administrator. Please contact support.",
+                        )
 
+            # Enforce permanent super admin rights for Google OAuth sign-ins too
+            super_admin = (settings.super_admin_email or "").strip().lower()
+            if user and super_admin and email == super_admin:
+                user["role"] = "admin"
+                user["is_active"] = True
+                conn.execute("UPDATE users SET role = 'admin', is_active = true WHERE id = %s", [user["id"]])
+
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.exception("Database error during Google login")
         raise HTTPException(status_code=503, detail="Database is not available. Please try again.")
+
+    if user is None:
+        raise HTTPException(status_code=503, detail="Could not provision user account. Please try again.")
 
     # Create bank system access token
     try:
@@ -408,8 +436,6 @@ def login_with_google(body: GoogleLoginIn):
             "email": user["email"],
             "full_name": user["full_name"],
             "role": user["role"],
-            "plan": user.get("plan", "free"),
-            "subscription_status": user.get("subscription_status", "none"),
         },
     }
 @router.get("/me")

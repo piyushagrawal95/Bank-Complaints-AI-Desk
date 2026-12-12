@@ -8,5 +8,7 @@ pool = ConnectionPool(
     min_size=1,
     max_size=10,
     open=False,
-    kwargs={"row_factory": dict_row},
+    timeout=30.0,
+    check=ConnectionPool.check_connection,
+    kwargs={"row_factory": dict_row, "connect_timeout": 10},
 )

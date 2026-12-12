@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import {
+  checkHealth,
   clearToken,
   getComplaints,
   getMe,
@@ -9,10 +10,6 @@ import {
   getToken,
   requestRoleUpgrade,
   setUnauthorizedHandler,
-  createCheckoutSession,
-  createPortalSession,
-  getBillingConfig,
-  syncBillingStatus,
 } from "./api";
 import AskRules from "./AskRules";
 import ComplaintDetail from "./ComplaintDetail";
@@ -32,7 +29,6 @@ import {
   IconRules,
   IconSearch,
   IconShield,
-  IconSparkles,
   IconTrends,
   IconUser,
   IconUsers,
@@ -91,7 +87,7 @@ function renderResponseBadge(resp = "") {
   return <span className="response-pill resp-default">{resp || "Under Review"}</span>;
 }
 
-function ComplaintsPage({ currentUser, initialSelectedId = null, onOpenUpgradeModal }) {
+function ComplaintsPage({ currentUser, initialSelectedId = null }) {
   const [draft, setDraft] = useState(EMPTY);
   const [filters, setFilters] = useState(EMPTY);
   const [page, setPage] = useState(1);
@@ -341,7 +337,6 @@ function ComplaintsPage({ currentUser, initialSelectedId = null, onOpenUpgradeMo
           currentUser={currentUser}
           onClose={() => setSelectedId(null)}
           onEmailUpdated={handleEmailUpdated}
-          onOpenUpgradeModal={onOpenUpgradeModal}
         />
       )}
 
@@ -529,10 +524,6 @@ function App() {
   const [upgradeError, setUpgradeError] = useState(null);
   const [livePromotionNotice, setLivePromotionNotice] = useState(null);
   const [showCelebrationCard, setShowCelebrationCard] = useState(true);
-  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
-  const [billingNotice, setBillingNotice] = useState(null);
-  const [billingLoading, setBillingLoading] = useState(false);
-  const [billingConfig, setBillingConfig] = useState(null);
   const profileTimeoutRef = useRef(null);
   const dropdownRef = useRef(null);
 
@@ -602,34 +593,6 @@ function App() {
     }
   };
 
-  const handleUpgradeToPro = async () => {
-    setBillingLoading(true);
-    try {
-      const res = await createCheckoutSession();
-      if (res?.url) {
-        window.location.href = res.url;
-      }
-    } catch (err) {
-      alert(err.message || "Failed to start payment checkout.");
-    } finally {
-      setBillingLoading(false);
-    }
-  };
-
-  const handleManageSubscription = async () => {
-    setBillingLoading(true);
-    try {
-      const res = await createPortalSession();
-      if (res?.url) {
-        window.location.href = res.url;
-      }
-    } catch (err) {
-      alert(err.message || "Failed to open Stripe billing portal.");
-    } finally {
-      setBillingLoading(false);
-    }
-  };
-
   const handleProfileEnter = () => {
     if (profileTimeoutRef.current) clearTimeout(profileTimeoutRef.current);
     setProfileOpen(true);
@@ -679,55 +642,11 @@ function App() {
     });
   }, []);
 
-  // Handle Stripe billing return redirects
+  // Pre-warm the cloud backend silently on initial load without triggering any 401
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const billingParam = params.get("billing");
-    if (billingParam) {
-      if (billingParam === "success") {
-        setBillingNotice({
-          type: "success",
-          message: "Payment Successful! Welcome to Pro Plan. Unlimited AI analysis and regulatory compliance features are now active.",
-        });
-        syncBillingStatus()
-          .then(() => getMe().then(setUser))
-          .catch(() => {});
-      } else if (billingParam === "cancel") {
-        setBillingNotice({
-          type: "cancel",
-          message: "Checkout canceled. No charges were made. You can upgrade to Pro anytime.",
-        });
-      } else if (billingParam === "portal") {
-        syncBillingStatus()
-          .then((res) => {
-            getMe().then(setUser);
-            if (res && (res.status === "canceled" || res.plan === "free")) {
-              setBillingNotice({
-                type: "info",
-                message: "Subscription status updated: Your account is on the Free tier.",
-              });
-            } else {
-              setBillingNotice({
-                type: "success",
-                message: "Billing settings updated successfully.",
-              });
-            }
-          })
-          .catch(() => {});
-      }
-      const newUrl = window.location.pathname;
-      window.history.replaceState({}, document.title, newUrl);
+    if (!getToken()) {
+      checkHealth().catch(() => {});
     }
-  }, []);
-
-  useEffect(() => {
-    if (!billingNotice) return;
-    const timer = setTimeout(() => setBillingNotice(null), 7000);
-    return () => clearTimeout(timer);
-  }, [billingNotice]);
-
-  useEffect(() => {
-    getBillingConfig().then(setBillingConfig).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -887,23 +806,6 @@ function App() {
 
   return (
     <div className="container">
-      {billingNotice && (
-        <div className={`billing-toast billing-toast-${billingNotice.type}`}>
-          <div className="billing-toast-content">
-            <span className="billing-toast-icon">
-              {billingNotice.type === "success" ? "🎉" : "ℹ️"}
-            </span>
-            <span>{billingNotice.message}</span>
-          </div>
-          <button
-            type="button"
-            className="billing-toast-close"
-            onClick={() => setBillingNotice(null)}
-          >
-            ✕
-          </button>
-        </div>
-      )}
       {livePromotionNotice && (
         <div className="live-promotion-toast">
           <div className="live-toast-content">
@@ -925,20 +827,6 @@ function App() {
         </div>
 
         <div className="userbox">
-          {user.plan === "pro" && (user.subscription_status === "active" || user.subscription_status === "trialing") ? (
-            <span className="badge badge-pro" title="Active Pro Subscription">
-              ★ PRO
-            </span>
-          ) : (
-            <button
-              type="button"
-              className="btn-upgrade-pro"
-              onClick={() => setShowUpgradeModal(true)}
-              title="Upgrade to Pro Plan for unlimited AI power"
-            >
-              <IconSparkles size={14} /> Upgrade to Pro
-            </button>
-          )}
           <div
             ref={dropdownRef}
             className="user-dropdown-wrapper"
@@ -1001,36 +889,6 @@ function App() {
                     >
                       <IconUsers size={15} />
                       <span>User Management Portal</span>
-                    </button>
-                  )}
-
-                  <div className="dropdown-divider"></div>
-
-                  {user.plan === "pro" && (user.subscription_status === "active" || user.subscription_status === "trialing") ? (
-                    <button
-                      type="button"
-                      className="dropdown-menu-item"
-                      onClick={() => {
-                        if (profileTimeoutRef.current) clearTimeout(profileTimeoutRef.current);
-                        setProfileOpen(false);
-                        handleManageSubscription();
-                      }}
-                    >
-                      <span style={{ color: "#f59e0b", fontSize: "14px" }}>★</span>
-                      <span>Manage Pro Subscription</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="dropdown-menu-item"
-                      onClick={() => {
-                        if (profileTimeoutRef.current) clearTimeout(profileTimeoutRef.current);
-                        setProfileOpen(false);
-                        setShowUpgradeModal(true);
-                      }}
-                    >
-                      <IconSparkles size={15} style={{ color: "#6366f1" }} />
-                      <span>Upgrade to Pro (₹500/mo)</span>
                     </button>
                   )}
 
@@ -1108,7 +966,7 @@ function App() {
 
       <main className="main-content">
         {view === "rules" ? (
-          <AskRules currentUser={user} onOpenUpgradeModal={() => setShowUpgradeModal(true)} />
+          <AskRules />
         ) : view === "new-complaint" ? (
           <NewComplaint
             onViewComplaint={(newId) => {
@@ -1129,104 +987,13 @@ function App() {
             onRefreshCount={(c) => setPendingApprovalsCount(c)}
           />
         ) : showTrends ? (
-          <Trends currentUser={user} onOpenUpgradeModal={() => setShowUpgradeModal(true)} />
+          <Trends />
         ) : view === "users" && canManageUsers ? (
           <UserManagement currentUser={user} />
         ) : (
-          <ComplaintsPage currentUser={user} initialSelectedId={directSelectedId} onOpenUpgradeModal={() => setShowUpgradeModal(true)} />
+          <ComplaintsPage currentUser={user} initialSelectedId={directSelectedId} />
         )}
       </main>
-
-      {/* Pro Plan Upgrade Modal */}
-      {showUpgradeModal && (
-        <div
-          className="upgrade-modal-backdrop"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowUpgradeModal(false);
-          }}
-        >
-          <div className="upgrade-modal-card">
-            <div className="upgrade-modal-head">
-              <div>
-                <h3>Upgrade to Bank Complaint AI Pro</h3>
-                <p>Empower your dispute desk with enterprise-grade compliance AI</p>
-              </div>
-              <button
-                type="button"
-                className="secondary"
-                style={{ padding: "0.3rem 0.65rem", fontSize: "0.85rem" }}
-                onClick={() => setShowUpgradeModal(false)}
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="upgrade-price-badge">
-              <span className="upgrade-price-amount">{billingConfig?.formatted_price ? billingConfig.formatted_price.split("/")[0].trim() : "₹500"}</span>
-              <span className="upgrade-price-interval">/ {billingConfig?.interval || "month"} (Auto-renews, cancel anytime)</span>
-            </div>
-
-            <div className="upgrade-feature-list">
-              <div className="upgrade-feature-item">
-                <span className="upgrade-feature-check">✓</span>
-                <div>
-                  <strong>Unlimited AI Complaint Categorization</strong>
-                  <div style={{ fontSize: "0.78rem", color: "#64748b" }}>Sub-second root-cause taxonomy mapping with executive summaries</div>
-                </div>
-              </div>
-              <div className="upgrade-feature-item">
-                <span className="upgrade-feature-check">✓</span>
-                <div>
-                  <strong>Multi-Regulation "Ask the Rules" RAG Engine</strong>
-                  <div style={{ fontSize: "0.78rem", color: "#64748b" }}>Search 12,800+ legal chunks with exact CFR section citations (Reg E, F, V, Z)</div>
-                </div>
-              </div>
-              <div className="upgrade-feature-item">
-                <span className="upgrade-feature-check">✓</span>
-                <div>
-                  <strong>Precedent Retrieval & AI Draft Reply Letters</strong>
-                  <div style={{ fontSize: "0.78rem", color: "#64748b" }}>Vector match past disputes and generate audit-proof customer resolution drafts</div>
-                </div>
-              </div>
-              <div className="upgrade-feature-item">
-                <span className="upgrade-feature-check">✓</span>
-                <div>
-                  <strong>Automated Email Dispatch & Customer Notifications</strong>
-                  <div style={{ fontSize: "0.78rem", color: "#64748b" }}>Immediate delivery of approved resolutions to consumers via Maileroo / Gmail</div>
-                </div>
-              </div>
-              <div className="upgrade-feature-item">
-                <span className="upgrade-feature-check">✓</span>
-                <div>
-                  <strong>Time-Series Anomaly & Outage Surge Detection</strong>
-                  <div style={{ fontSize: "0.78rem", color: "#64748b" }}>Real-time spike monitoring across products, issues, and partner banks</div>
-                </div>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              className="upgrade-btn-stripe"
-              onClick={handleUpgradeToPro}
-              disabled={billingLoading}
-            >
-              {billingLoading ? (
-                <>
-                  <span className="inline-spinner" style={{ borderTopColor: "#fff" }}></span>
-                  Connecting to Payment Gateway...
-                </>
-              ) : (
-                <>
-                  <IconShield size={18} /> Proceed to Payment →
-                </>
-              )}
-            </button>
-            <div className="upgrade-footer-note">
-              🔒 256-bit Encrypted Payment Gateway. Instant plan activation upon completion.
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* User Profile Details Modal */}
       {showProfileModal && (
@@ -1266,61 +1033,6 @@ function App() {
                       : effectiveRole.toUpperCase()}
                   </span>
                 </span>
-              </div>
-
-              <div className="profile-row">
-                <span className="profile-lbl">Subscription Plan:</span>
-                <span className="profile-val">
-                  <span className={`badge ${user.plan === "pro" && (user.subscription_status === "active" || user.subscription_status === "trialing") ? "badge-pro" : "badge-agent"}`}>
-                    {user.plan === "pro" && (user.subscription_status === "active" || user.subscription_status === "trialing")
-                      ? "★ PRO PLAN (ACTIVE)"
-                      : user.subscription_status === "canceled"
-                      ? "FREE TIER (CANCELED)"
-                      : "FREE TIER"}
-                  </span>
-                </span>
-              </div>
-            </div>
-
-            {/* Subscription Management Box */}
-            <div className="profile-subscription-box">
-              <div className="profile-sub-header">
-                <span className="profile-sub-title">Dispute Desk Plan</span>
-                <span className={`badge ${user.plan === "pro" && (user.subscription_status === "active" || user.subscription_status === "trialing") ? "badge-pro" : "badge-agent"}`}>
-                  {user.plan === "pro" && (user.subscription_status === "active" || user.subscription_status === "trialing") ? "★ PRO" : "FREE"}
-                </span>
-              </div>
-              <p style={{ margin: "0.25rem 0 0.5rem 0", fontSize: "0.82rem", color: "#64748b", lineHeight: 1.4 }}>
-                {user.plan === "pro" && (user.subscription_status === "active" || user.subscription_status === "trialing")
-                  ? "Your account enjoys unlimited AI categorization, deep regulatory RAG (Reg E, F, V, Z), and precedent letter drafting."
-                  : user.subscription_status === "canceled"
-                  ? "Your subscription was canceled. You are on the free tier. Upgrade anytime to reactivate unlimited AI insights."
-                  : "Currently on standard tier. Upgrade to unlock unlimited AI intelligence, volume surge anomaly detection, and automated resolution dispatch."}
-              </p>
-              <div className="profile-sub-actions">
-                {user.plan === "pro" && (user.subscription_status === "active" || user.subscription_status === "trialing") ? (
-                  <button
-                    type="button"
-                    className="btn-manage-billing"
-                    onClick={handleManageSubscription}
-                    disabled={billingLoading}
-                  >
-                    {billingLoading ? "Opening..." : "Manage Subscription & Billing Portal ↗"}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn-upgrade-pro"
-                    style={{ margin: 0 }}
-                    onClick={() => {
-                      setShowProfileModal(false);
-                      setShowUpgradeModal(true);
-                    }}
-                    disabled={billingLoading}
-                  >
-                    <IconSparkles size={15} /> Upgrade to Pro
-                  </button>
-                )}
               </div>
             </div>
 
